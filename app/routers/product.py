@@ -1,0 +1,352 @@
+"""
+Product Router
+
+This module contains all API endpoints related to product management.
+
+Available operations:
+    1. Create a product       - POST
+    2. Get all products       - GET
+    3. Get product by ID      - GET
+    4. Update product         - PUT
+    5. Delete product         - DELETE
+    6. Partially update       - PATCH
+"""
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+
+# Import Pydantic schemas
+from app.schemas.product import CreateProduct, ProductOut, ProductUpdate
+
+# Import temporary in-memory storage
+from app.database.storage import products
+
+# Import reusable filtering dependency
+from app.dependencies.product import product_filter
+
+# Import reusable yeild dependency 
+from app.dependencies.product import get_product_resource
+
+# --------------------------------------------------
+# 1. Create API Router
+# --------------------------------------------------
+
+router = APIRouter(
+    prefix="/products",
+    tags=["Products"]
+)
+
+
+# ==================================================
+# 2. CREATE PRODUCT
+# ==================================================
+
+@router.post(
+    "/",
+    response_model=ProductOut,
+    status_code=status.HTTP_201_CREATED
+)
+def create_product(product: CreateProduct):
+    """
+    Create a new product.
+
+    Logic:
+        1. Receive product details from request body.
+        2. Check whether product ID already exists.
+        3. If it exists, return HTTP 409.
+        4. Otherwise, save the product in dictionary.
+        5. Return the created product.
+    """
+
+    # Check whether the product ID already exists
+    if product.product_id in products:
+
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Product already exists"
+        )
+
+    # Convert the incoming Pydantic object into ProductOut
+    product_data = ProductOut(
+        product_id=product.product_id,
+        name=product.name,
+        price=product.price,
+        quantity=product.quantity
+    )
+
+    # Save product using product_id as dictionary key
+    products[product.product_id] = product_data
+
+    return product_data
+
+
+# ==================================================
+# 3. GET ALL PRODUCTS WITH FILTERING AND PAGINATION
+# ==================================================
+
+@router.get(
+    "/",
+    response_model=list[ProductOut]
+)
+def get_all_products(
+    filters: dict = Depends(product_filter),
+
+    skip: int = Query(default=0, ge=0),
+
+    limit: int = Query(default=10, ge=1, le=100)
+):
+    """
+    Retrieve products using nested dependencies.
+
+    Supports:
+        1. Keyword filtering.
+        2. Minimum price filtering.
+        3. Maximum price filtering.
+        4. Pagination.
+    """
+
+    # Step 1: Retrieve all products
+    filtered_products = list(products.values())
+
+    # Step 2: Extract filters
+    keyword = filters["keyword"]
+    min_price = filters["min_price"]
+    max_price = filters["max_price"]
+
+    # Step 3: Apply keyword filtering
+    if keyword is not None:
+
+        filtered_products = [
+            product
+            for product in filtered_products
+            if keyword.lower() in product.name.lower()
+        ]
+
+    # Step 4: Apply minimum price filtering
+    if min_price is not None:
+
+        filtered_products = [
+            product
+            for product in filtered_products
+            if product.price >= min_price
+        ]
+
+    # Step 5: Apply maximum price filtering
+    if max_price is not None:
+
+        filtered_products = [
+            product
+            for product in filtered_products
+            if product.price <= max_price
+        ]
+
+    # Step 6: Apply pagination
+    paginated_products = filtered_products[skip:skip + limit]
+
+    return paginated_products
+
+# ==================================================
+# 4. YIELD DEPENDENCY TEST ENDPOINT
+# ==================================================
+
+@router.get("/resource-test")
+def resource_test(
+    resource: dict = Depends(get_product_resource)
+):
+    """
+    Test the yield dependency.
+
+    FastAPI receives the resource from get_product_resource().
+    Cleanup runs after the request's dependency lifecycle.
+    """
+
+    return {
+        "message": "Resource successfully received",
+        "resource": resource
+    }
+
+# ==================================================
+# 5. GET PRODUCT BY ID
+# ==================================================
+
+@router.get(
+    "/{product_id}",
+    response_model=ProductOut
+)
+def get_product(product_id: int):
+    """
+    Retrieve a single product using its ID.
+
+    Logic:
+        1. Receive product_id from URL.
+        2. Check whether product exists.
+        3. If not found, return HTTP 404.
+        4. Otherwise, return the product.
+    """
+
+    # Check whether product exists
+    if product_id not in products:
+
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Product not found"
+        )
+
+    # Return the requested product
+    return products[product_id]
+
+
+# ==================================================
+# 6. UPDATE PRODUCT USING PUT
+# ==================================================
+
+@router.put(
+    "/{product_id}",
+    response_model=ProductOut
+)
+def update_product(
+    product_id: int,
+    product: CreateProduct
+):
+    """
+    Completely replace an existing product.
+
+    PUT replaces the existing product details with
+    the new details supplied in the request body.
+
+    Logic:
+        1. Check whether product exists.
+        2. Verify URL ID and request body ID match.
+        3. Create updated product object.
+        4. Replace existing dictionary value.
+        5. Return updated product.
+    """
+
+    # Step 1: Check whether product exists
+    if product_id not in products:
+
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Product not found"
+        )
+
+    # Step 2: Ensure URL ID and body ID are identical
+    if product_id != product.product_id:
+
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Product ID in URL and request body must match"
+        )
+
+    # Step 3: Create a new product object
+    updated_product = ProductOut(
+        product_id=product_id,
+        name=product.name,
+        price=product.price,
+        quantity=product.quantity
+    )
+
+    # Step 4: Replace existing product
+    products[product_id] = updated_product
+
+    return updated_product
+
+
+# ==================================================
+# 7. DELETE PRODUCT
+# ==================================================
+
+@router.delete(
+    "/{product_id}",
+    status_code=status.HTTP_204_NO_CONTENT
+)
+def delete_product(product_id: int):
+    """
+    Delete a product using its ID.
+
+    Logic:
+        1. Check whether product exists.
+        2. If not found, return HTTP 404.
+        3. Remove product from dictionary.
+        4. Return HTTP 204 with no response body.
+    """
+
+    # Check whether product exists
+    if product_id not in products:
+
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Product not found"
+        )
+
+    # Remove product from dictionary
+    products.pop(product_id)
+
+    # HTTP 204 means successful deletion with no response body
+    return None
+
+
+# ==================================================
+# 8. PARTIAL UPDATE USING PATCH
+# ==================================================
+
+@router.patch(
+    "/{product_id}",
+    response_model=ProductOut
+)
+def partial_update_product(
+    product_id: int,
+    product: ProductUpdate
+):
+    """
+    Partially update an existing product.
+
+    PATCH updates only the fields supplied by the client.
+
+    Logic:
+        1. Check whether product exists.
+        2. Extract only explicitly supplied fields.
+        3. Reject explicitly supplied null values.
+        4. Merge new values with existing product data.
+        5. Create updated ProductOut object.
+        6. Save and return updated product.
+    """
+
+    # Step 1: Check whether product exists
+    if product_id not in products:
+
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Product not found"
+        )
+
+    # Step 2: Get the existing product
+    existing_product = products[product_id]
+
+    # Step 3: Extract only fields provided in request body
+    # exclude_unset=True ignores fields the client did not send.
+    update_data = product.model_dump(exclude_unset=True)
+
+    # Step 4: Reject explicitly supplied null values
+    # Our ProductOut schema expects non-null product fields.
+    if any(value is None for value in update_data.values()):
+
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Product fields cannot be null"
+        )
+
+    # Step 5: Convert existing product into dictionary
+    existing_data = existing_product.model_dump()
+
+    # Step 6: Merge new values into existing product data
+    existing_data.update(update_data)
+
+    # Step 7: Create updated Pydantic object
+    updated_product = ProductOut(**existing_data)
+
+    # Step 8: Save updated product
+    products[product_id] = updated_product
+
+    return updated_product
+
+
