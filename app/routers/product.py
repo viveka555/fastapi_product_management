@@ -26,6 +26,21 @@ from app.dependencies.product import product_filter
 # Import reusable yeild dependency 
 from app.dependencies.product import get_product_resource
 
+# Import the Product ORM model representing the PostgreSQL products table.
+from app.models.product import Product
+
+# Import select to construct SQL SELECT queries using SQLAlchemy 2.x.
+# Example: select(Product) retrieves product records from the database.
+from sqlalchemy import select
+
+# Import Session to represent an active SQLAlchemy database session.
+# We use this session to query, insert, update, and delete records.
+from sqlalchemy.orm import Session
+
+# Import get_db, our database dependency.
+# It creates a database session and closes it after the request finishes.
+from app.dependencies.database import get_db
+
 # --------------------------------------------------
 # 1. Create API Router
 # --------------------------------------------------
@@ -89,13 +104,12 @@ def create_product(product: CreateProduct):
 )
 def get_all_products(
     filters: dict = Depends(product_filter),
-
     skip: int = Query(default=0, ge=0),
-
-    limit: int = Query(default=10, ge=1, le=100)
+    limit: int = Query(default=10, ge=1, le=100),
+    db: Session = Depends(get_db)
 ):
     """
-    Retrieve products using nested dependencies.
+    Retrieve products from PostgreSQL.
 
     Supports:
         1. Keyword filtering.
@@ -104,45 +118,47 @@ def get_all_products(
         4. Pagination.
     """
 
-    # Step 1: Retrieve all products
-    filtered_products = list(products.values())
+    # Step 1: Create a SQL SELECT statement.
+    # This statement will retrieve records from the products table.
+    statement = select(Product)
 
-    # Step 2: Extract filters
+    # Step 2: Extract filter values from the dependency.
     keyword = filters["keyword"]
     min_price = filters["min_price"]
     max_price = filters["max_price"]
 
-    # Step 3: Apply keyword filtering
+    # Step 3: Apply keyword filtering.
+    # ilike() performs case-insensitive matching in PostgreSQL.
     if keyword is not None:
+        statement = statement.where(
+            Product.name.ilike(f"%{keyword}%")
+        )
 
-        filtered_products = [
-            product
-            for product in filtered_products
-            if keyword.lower() in product.name.lower()
-        ]
-
-    # Step 4: Apply minimum price filtering
+    # Step 4: Apply minimum price filtering.
     if min_price is not None:
+        statement = statement.where(
+            Product.price >= min_price
+        )
 
-        filtered_products = [
-            product
-            for product in filtered_products
-            if product.price >= min_price
-        ]
-
-    # Step 5: Apply maximum price filtering
+    # Step 5: Apply maximum price filtering.
     if max_price is not None:
+        statement = statement.where(
+            Product.price <= max_price
+        )
 
-        filtered_products = [
-            product
-            for product in filtered_products
-            if product.price <= max_price
-        ]
+    # Step 6: Apply pagination.
+    # offset() skips records.
+    # limit() restricts the number of returned records.
+    statement = statement.offset(skip).limit(limit)
 
-    # Step 6: Apply pagination
-    paginated_products = filtered_products[skip:skip + limit]
+    # Step 7: Execute the SQL query.
+    # scalars() extracts Product ORM objects from the result.
+    # all() returns all matching records as a list.
+    products = db.scalars(statement).all()
 
-    return paginated_products
+    # Step 8: Return products.
+    # FastAPI converts ORM objects into ProductOut responses.
+    return products
 
 # ==================================================
 # 4. YIELD DEPENDENCY TEST ENDPOINT
@@ -172,27 +188,35 @@ def resource_test(
     "/{product_id}",
     response_model=ProductOut
 )
-def get_product(product_id: int):
+def get_product(
+    product_id: int,
+    db: Session = Depends(get_db)
+) -> ProductOut:
     """
-    Retrieve a single product using its ID.
+    Retrieve a single product from PostgreSQL using its ID.
 
     Logic:
-        1. Receive product_id from URL.
-        2. Check whether product exists.
-        3. If not found, return HTTP 404.
+        1. Receive product_id from the URL.
+        2. Search for the product in PostgreSQL.
+        3. If the product does not exist, return HTTP 404.
         4. Otherwise, return the product.
     """
 
-    # Check whether product exists
-    if product_id not in products:
+    # Step 1: Retrieve the product using its primary key.
+    # db.get() searches the database using the Product primary key.
+    product = db.get(Product, product_id)
+
+    # Step 2: Check whether the product exists.
+    if product is None:
 
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Product not found"
         )
 
-    # Return the requested product
-    return products[product_id]
+    # Step 3: Return the SQLAlchemy ORM object.
+    # FastAPI converts it into the ProductOut response schema.
+    return product
 
 
 # ==================================================

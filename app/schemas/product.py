@@ -17,6 +17,7 @@ Purpose:
 # --------------------------------------------------
 
 from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict
 
 
 # ==================================================
@@ -76,6 +77,8 @@ class ProductOut(BaseModel):
         price: Product price.
         quantity: Available quantity.
     """
+
+    model_config = ConfigDict(from_attributes=True)
 
     product_id: int
     name: str
