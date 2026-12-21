@@ -334,31 +334,54 @@ def update_product(
     "/{product_id}",
     status_code=status.HTTP_204_NO_CONTENT
 )
-def delete_product(product_id: int):
+def delete_product(
+    product_id: int,
+    db: Session = Depends(get_db)
+) -> None:
     """
-    Delete a product using its ID.
+    Delete an existing product from PostgreSQL.
 
     Logic:
-        1. Check whether product exists.
-        2. If not found, return HTTP 404.
-        3. Remove product from dictionary.
-        4. Return HTTP 204 with no response body.
+        1. Retrieve the product using its ID.
+        2. Return HTTP 404 if the product does not exist.
+        3. Mark the product for deletion.
+        4. Commit the transaction.
+        5. Return HTTP 204 with no response body.
     """
 
-    # Check whether product exists
-    if product_id not in products:
+    # Step 1: Retrieve the existing product from PostgreSQL.
+    existing_product = db.get(Product, product_id)
+
+    # Step 2: Check whether the product exists.
+    if existing_product is None:
 
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Product not found"
         )
 
-    # Remove product from dictionary
-    products.pop(product_id)
+    try:
 
-    # HTTP 204 means successful deletion with no response body
+        # Step 3: Mark the product for deletion.
+        db.delete(existing_product)
+
+        # Step 4: Commit the deletion to PostgreSQL.
+        db.commit()
+
+    except IntegrityError:
+
+        # Step 5: Roll back if a database integrity
+        # constraint prevents deletion.
+        db.rollback()
+
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Product cannot be deleted because it is referenced by another record"
+        )
+
+    # Step 6: HTTP 204 means successful deletion.
+    # No response body is returned.
     return None
-
 
 # ==================================================
 # 8. PARTIAL UPDATE USING PATCH
@@ -370,39 +393,40 @@ def delete_product(product_id: int):
 )
 def partial_update_product(
     product_id: int,
-    product: ProductUpdate
-):
+    product: ProductUpdate,
+    db: Session = Depends(get_db)
+) -> Product:
     """
-    Partially update an existing product.
-
-    PATCH updates only the fields supplied by the client.
+    Partially update an existing product in PostgreSQL.
 
     Logic:
-        1. Check whether product exists.
-        2. Extract only explicitly supplied fields.
-        3. Reject explicitly supplied null values.
-        4. Merge new values with existing product data.
-        5. Create updated ProductOut object.
-        6. Save and return updated product.
+        1. Retrieve the existing product using its ID.
+        2. Return HTTP 404 if the product does not exist.
+        3. Extract only explicitly supplied fields.
+        4. Reject explicitly supplied null values.
+        5. Update the supplied ORM attributes.
+        6. Commit the transaction.
+        7. Refresh the ORM object.
+        8. Return the updated product.
     """
 
-    # Step 1: Check whether product exists
-    if product_id not in products:
+    # Step 1: Retrieve the existing product from PostgreSQL.
+    existing_product = db.get(Product, product_id)
+
+    # Step 2: Check whether the product exists.
+    if existing_product is None:
 
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Product not found"
         )
 
-    # Step 2: Get the existing product
-    existing_product = products[product_id]
-
-    # Step 3: Extract only fields provided in request body
-    # exclude_unset=True ignores fields the client did not send.
+    # Step 3: Extract only fields provided by the client.
+    # Fields omitted from the request will not be included.
     update_data = product.model_dump(exclude_unset=True)
 
-    # Step 4: Reject explicitly supplied null values
-    # Our ProductOut schema expects non-null product fields.
+    # Step 4: Reject explicitly supplied null values.
+    # Our database columns do not allow NULL values.
     if any(value is None for value in update_data.values()):
 
         raise HTTPException(
@@ -410,18 +434,29 @@ def partial_update_product(
             detail="Product fields cannot be null"
         )
 
-    # Step 5: Convert existing product into dictionary
-    existing_data = existing_product.model_dump()
+    # Step 5: Update only the supplied attributes.
+    for field, value in update_data.items():
 
-    # Step 6: Merge new values into existing product data
-    existing_data.update(update_data)
+        setattr(existing_product, field, value)
 
-    # Step 7: Create updated Pydantic object
-    updated_product = ProductOut(**existing_data)
+    try:
 
-    # Step 8: Save updated product
-    products[product_id] = updated_product
+        # Step 6: Commit changes to PostgreSQL.
+        db.commit()
 
-    return updated_product
+        # Step 7: Refresh the ORM object.
+        db.refresh(existing_product)
 
+    except IntegrityError:
 
+        # Roll back the transaction if a database
+        # constraint violation occurs.
+        db.rollback()
+
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Product update failed due to a database constraint violation"
+        )
+
+    # Step 8: Return the updated product.
+    return existing_product
