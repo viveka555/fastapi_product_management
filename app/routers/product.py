@@ -29,6 +29,9 @@ from app.dependencies.product import get_product_resource
 # Import the Product ORM model representing the PostgreSQL products table.
 from app.models.product import Product
 
+# Import IntegrityError to handle database constraint violations.
+from sqlalchemy.exc import IntegrityError
+
 # Import select to construct SQL SELECT queries using SQLAlchemy 2.x.
 # Example: select(Product) retrieves product records from the database.
 from sqlalchemy import select
@@ -60,39 +63,70 @@ router = APIRouter(
     response_model=ProductOut,
     status_code=status.HTTP_201_CREATED
 )
-def create_product(product: CreateProduct):
+def create_product(
+    product: CreateProduct,
+    db: Session = Depends(get_db)
+) -> Product:
     """
-    Create a new product.
+    Create a new product in PostgreSQL.
 
     Logic:
         1. Receive product details from request body.
         2. Check whether product ID already exists.
         3. If it exists, return HTTP 409.
-        4. Otherwise, save the product in dictionary.
-        5. Return the created product.
+        4. Create a SQLAlchemy ORM object.
+        5. Add the object to the database session.
+        6. Commit the transaction.
+        7. Refresh the object.
+        8. Return the created product.
     """
 
-    # Check whether the product ID already exists
-    if product.product_id in products:
+    # Step 1: Check whether the product ID already exists.
+    # db.get() searches using the primary key.
+    existing_product = db.get(Product, product.product_id)
+
+    if existing_product is not None:
 
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Product already exists"
         )
 
-    # Convert the incoming Pydantic object into ProductOut
-    product_data = ProductOut(
+    # Step 2: Create a SQLAlchemy ORM object.
+    # Convert the incoming Pydantic data into a Product model.
+    new_product = Product(
         product_id=product.product_id,
         name=product.name,
         price=product.price,
         quantity=product.quantity
     )
 
-    # Save product using product_id as dictionary key
-    products[product.product_id] = product_data
+    try:
 
-    return product_data
+        # Step 3: Add the new product to the database session.
+        db.add(new_product)
 
+        # Step 4: Commit the transaction.
+        # PostgreSQL executes the INSERT operation.
+        db.commit()
+
+        # Step 5: Refresh the object with database values.
+        db.refresh(new_product)
+
+    except IntegrityError:
+
+        # Step 6: Roll back the transaction if a database
+        # constraint violation occurs.
+        db.rollback()
+
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Product could not be created because of a database constraint violation"
+        )
+
+    # Step 7: Return the created SQLAlchemy object.
+    # FastAPI converts it into the ProductOut response.
+    return new_product
 
 # ==================================================
 # 3. GET ALL PRODUCTS WITH FILTERING AND PAGINATION
@@ -229,31 +263,34 @@ def get_product(
 )
 def update_product(
     product_id: int,
-    product: CreateProduct
-):
+    product: CreateProduct,
+    db: Session = Depends(get_db)
+) -> Product:
     """
-    Completely replace an existing product.
-
-    PUT replaces the existing product details with
-    the new details supplied in the request body.
+    Completely update an existing product in PostgreSQL.
 
     Logic:
-        1. Check whether product exists.
-        2. Verify URL ID and request body ID match.
-        3. Create updated product object.
-        4. Replace existing dictionary value.
-        5. Return updated product.
+        1. Retrieve the existing product using its ID.
+        2. Return HTTP 404 if the product does not exist.
+        3. Verify URL ID and request body ID match.
+        4. Update all product attributes.
+        5. Commit the transaction.
+        6. Refresh the ORM object.
+        7. Return the updated product.
     """
 
-    # Step 1: Check whether product exists
-    if product_id not in products:
+    # Step 1: Retrieve the existing product from PostgreSQL.
+    existing_product = db.get(Product, product_id)
+
+    # Step 2: Check whether the product exists.
+    if existing_product is None:
 
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Product not found"
         )
 
-    # Step 2: Ensure URL ID and body ID are identical
+    # Step 3: Ensure URL ID and request body ID are identical.
     if product_id != product.product_id:
 
         raise HTTPException(
@@ -261,18 +298,32 @@ def update_product(
             detail="Product ID in URL and request body must match"
         )
 
-    # Step 3: Create a new product object
-    updated_product = ProductOut(
-        product_id=product_id,
-        name=product.name,
-        price=product.price,
-        quantity=product.quantity
-    )
+    # Step 4: Update the existing ORM object's attributes.
+    existing_product.name = product.name
+    existing_product.price = product.price
+    existing_product.quantity = product.quantity
 
-    # Step 4: Replace existing product
-    products[product_id] = updated_product
+    try:
 
-    return updated_product
+        # Step 5: Commit changes to PostgreSQL.
+        db.commit()
+
+        # Step 6: Refresh the object with database values.
+        db.refresh(existing_product)
+
+    except IntegrityError:
+
+        # Roll back the transaction if a database
+        # integrity constraint is violated.
+        db.rollback()
+
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Product update failed due to a database constraint violation"
+        )
+
+    # Step 7: Return the updated product.
+    return existing_product
 
 
 # ==================================================
