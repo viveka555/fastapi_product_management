@@ -183,7 +183,12 @@ def get_all_products(
     # Step 6: Apply pagination.
     # offset() skips records.
     # limit() restricts the number of returned records.
-    statement = statement.offset(skip).limit(limit)
+    statement = (
+        statement
+        .order_by(Product.product_id.asc())
+        .offset(skip)
+        .limit(limit)
+    )
 
     # Step 7: Execute the SQL query.
     # scalars() extracts Product ORM objects from the result.
@@ -430,7 +435,7 @@ def partial_update_product(
     if any(value is None for value in update_data.values()):
 
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Product fields cannot be null"
         )
 

@@ -19,18 +19,16 @@ from fastapi import Depends, HTTPException, Query, status
 # ==================================================
 
 def get_price_range(
-    min_price: float | None = Query(
-        default=None,
+    min_price: float | None = Query(default=None,
         gt=0,
         description="Minimum product price"
     ),
 
-    max_price: float | None = Query(
-        default=None,
+    max_price: float | None = Query(default=None,
         gt=0,
         description="Maximum product price"
     )
-):
+)->dict[str, float | None]:
     """
     Validate minimum and maximum product prices.
 
@@ -66,9 +64,10 @@ def product_filter(
 
     keyword: str | None = Query(
         default=None,
+        min_length=1,
         description="Search products by name"
     )
-):
+)-> dict[str, str | float | None]:
     """
     Combine keyword and price filters.
 
