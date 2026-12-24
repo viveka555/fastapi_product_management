@@ -99,6 +99,9 @@ jobs:
     # code and test processes during this job.
     env:
 
+      # Select the dedicated test database for application code in tests.
+      APP_ENV: test
+
       # PostgreSQL service is accessible from the runner via localhost.
       DB_HOST: localhost
 
