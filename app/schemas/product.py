@@ -16,9 +16,7 @@ Purpose:
 # 1. Import Required Modules
 # --------------------------------------------------
 
-from pydantic import BaseModel, Field
-from pydantic import BaseModel, ConfigDict
-
+from pydantic import BaseModel, ConfigDict, Field
 
 # ==================================================
 # 2. CREATE PRODUCT SCHEMA
