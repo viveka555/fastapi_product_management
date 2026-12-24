@@ -1,0 +1,192 @@
+
+# ============================================================
+# Workflow Name
+# ============================================================
+
+# This name appears in the GitHub Actions tab.
+name: FastAPI CI Pipeline
+
+
+# ============================================================
+# Workflow Triggers
+# ============================================================
+
+# Defines when GitHub Actions should automatically execute.
+on:
+
+  # Trigger CI whenever code is pushed to these branches.
+  push:
+    branches:
+      - main
+      - "feature/**"  # Matches all feature branches.
+
+  # Trigger CI whenever a Pull Request targets main.
+  # This ensures code is tested before merging into main.
+  pull_request:
+    branches:
+      - main
+
+
+# ============================================================
+# Workflow Permissions
+# ============================================================
+
+# Grant only the permissions required by this workflow.
+# contents: read allows GitHub Actions to checkout repository code.
+permissions:
+  contents: read
+
+
+# ============================================================
+# Jobs
+# ============================================================
+
+# A workflow contains one or more jobs.
+# Jobs execute on GitHub-hosted runners.
+jobs:
+
+  # ----------------------------------------------------------
+  # Job: Build and Test
+  # ----------------------------------------------------------
+
+  build-and-test:
+
+    # Human-readable job name.
+    # This name appears as a status check on Pull Requests.
+    name: Build and Test
+
+    # GitHub provides a fresh Ubuntu virtual machine for this job.
+    runs-on: ubuntu-latest
+
+
+    # --------------------------------------------------------
+    # PostgreSQL Service Container
+    # --------------------------------------------------------
+
+    # Starts a temporary PostgreSQL database for integration tests.
+    # This database exists only while the workflow job is running.
+    services:
+
+      postgres:
+
+        # PostgreSQL Docker image used by the CI environment.
+        image: postgres:18
+
+        # Initial PostgreSQL configuration.
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: product_management_test_db
+
+        # Exposes PostgreSQL's default port to the GitHub runner.
+        ports:
+          - 5432:5432
+
+        # Wait until PostgreSQL is ready before executing job steps.
+        # Health checks prevent tests from starting too early.
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+
+    # --------------------------------------------------------
+    # Environment Variables
+    # --------------------------------------------------------
+
+    # Makes database configuration available to application
+    # code and test processes during this job.
+    env:
+
+      # Select the dedicated test database for application code in tests.
+      APP_ENV: test
+
+      # PostgreSQL service is accessible from the runner via localhost.
+      DB_HOST: localhost
+
+      # Default PostgreSQL port.
+      DB_PORT: 5432
+
+      # Database authentication username.
+      DB_USER: postgres
+
+      # Password configured for the temporary PostgreSQL container.
+      # This is not your local development database password.
+      DB_PASSWORD: postgres
+
+      # Development database name.
+      # Tests must not accidentally execute against this database.
+      DB_NAME: product_management_db
+
+      # Dedicated database name for automated tests.
+      DB_TEST_NAME: product_management_test_db
+
+
+    # --------------------------------------------------------
+    # Workflow Steps
+    # --------------------------------------------------------
+
+    steps:
+
+      # Step 1: Checkout Repository
+      # Downloads the repository source code into the runner.
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+
+      # Step 2: Set Up Python
+      # Installs the specified Python version on the runner.
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+
+          # Use the same Python version as the project environment.
+          python-version: "3.14"
+
+          # Enable pip dependency caching to speed up future runs.
+          cache: pip
+
+          # Use requirements.txt to identify dependency changes.
+          cache-dependency-path: requirements.txt
+
+
+      # Step 3: Install Project Dependencies
+      # Upgrades pip and installs all required packages.
+      # Includes FastAPI, SQLAlchemy, Psycopg, Pytest and coverage.
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+
+      # Step 4: Build Check
+      # Compiles Python source files to detect syntax errors.
+      # The -q flag suppresses unnecessary compilation output.
+      # This does not create a Docker image or package.
+      - name: Build check
+        run: |
+          python -m compileall -q app tests
+
+
+      # Step 5: Run Automated Tests
+      # Executes all pytest test cases.
+      # Tests should connect to the dedicated test database.
+      - name: Run tests
+        run: |
+          python -m pytest tests/ -v \
+            --cov=app \
+            --cov-report=term-missing \
+            --cov-report=xml
+
+          # -v:
+          # Displays detailed test execution results.
+          #
+          # --cov=app:
+          # Measures code coverage for the app package.
+          #
+          # --cov-report=term-missing:
+          # Displays coverage percentage and missing lines.
+          #
+          # --cov-report=xml:
+          # Generates coverage.xml for CI reporting integrations.
