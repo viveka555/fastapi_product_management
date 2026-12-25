@@ -44,13 +44,16 @@ from sqlalchemy.orm import Session
 # It creates a database session and closes it after the request finishes.
 from app.dependencies.database import get_db
 
+from app.dependencies.auth import get_current_user, require_role
+
 # --------------------------------------------------
 # 1. Create API Router
 # --------------------------------------------------
 
 router = APIRouter(
     prefix="/products",
-    tags=["Products"]
+    tags=["Products"],
+    dependencies=[Depends(get_current_user)]
 )
 
 
@@ -60,6 +63,7 @@ router = APIRouter(
 
 @router.post(
     "/",
+    dependencies=[Depends(require_role("admin"))],
     response_model=ProductOut,
     status_code=status.HTTP_201_CREATED
 )
@@ -264,6 +268,7 @@ def get_product(
 
 @router.put(
     "/{product_id}",
+    dependencies=[Depends(require_role("admin"))],
     response_model=ProductOut
 )
 def update_product(
@@ -337,6 +342,7 @@ def update_product(
 
 @router.delete(
     "/{product_id}",
+    dependencies=[Depends(require_role("admin"))],
     status_code=status.HTTP_204_NO_CONTENT
 )
 def delete_product(
@@ -394,6 +400,7 @@ def delete_product(
 
 @router.patch(
     "/{product_id}",
+    dependencies=[Depends(require_role("admin"))],
     response_model=ProductOut
 )
 def partial_update_product(

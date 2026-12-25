@@ -6,6 +6,8 @@ and provides reusable database sessions and TestClient instances.
 """
 
 import os
+import fakeredis
+
 from collections.abc import Generator
 
 import pytest
@@ -17,8 +19,15 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.database.base import Base
 from app.dependencies.database import get_db
+from app.dependencies.rate_limit import get_redis
 from app.main import app
 from app.models.product import Product
+from app.models.user import User
+
+from app.models.refresh_token import RefreshToken
+
+from app.security.password import hash_password
+from app.security.jwt import create_access_token
 
 
 # --------------------------------------------------
@@ -163,6 +172,8 @@ def db_session(
 def client(
     db_session: Session,
 ) -> Generator[TestClient, None, None]:
+
+    fake_redis = fakeredis.FakeRedis(decode_responses=True)
     """
     Provide TestClient using the test database session.
     """
@@ -172,6 +183,7 @@ def client(
         yield db_session
 
     app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_redis] = lambda: fake_redis
 
     try:
         with TestClient(app) as test_client:
@@ -180,4 +192,66 @@ def client(
     finally:
         # Remove dependency override after testing.
         app.dependency_overrides.clear()
+
+
+# --------------------------------------------------
+# 10. Authentication test fixtures
+# --------------------------------------------------
+
+@pytest.fixture()
+def admin_user(db_session: Session) -> User:
+    """Create an admin user in the test database."""
+
+    user = User(
+        full_name="Test Admin",
+        email="admin@test.com",
+        hashed_password=hash_password("AdminTest123!"),
+        role="admin",
+        is_active=True,
+    )
+
+    db_session.add(user)
+    db_session.flush()
+
+    return user
+
+
+@pytest.fixture()
+def normal_user(db_session: Session) -> User:
+    """Create a normal user in the test database."""
+
+    user = User(
+        full_name="Test User",
+        email="user@test.com",
+        hashed_password=hash_password("UserTest123!"),
+        role="user",
+        is_active=True,
+    )
+
+    db_session.add(user)
+    db_session.flush()
+
+    return user
+
+
+@pytest.fixture()
+def admin_headers(admin_user: User) -> dict:
+    """Return Authorization headers for an admin."""
+
+    token = create_access_token(admin_user.user_id)
+
+    return {
+        "Authorization": f"Bearer {token}"
+    }
+
+
+@pytest.fixture()
+def user_headers(normal_user: User) -> dict:
+    """Return Authorization headers for a normal user."""
+
+    token = create_access_token(normal_user.user_id)
+
+    return {
+        "Authorization": f"Bearer {token}"
+    }
         

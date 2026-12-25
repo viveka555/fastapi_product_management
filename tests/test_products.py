@@ -12,14 +12,49 @@ from sqlalchemy.exc import IntegrityError
 
 from app.dependencies.database import get_db
 
+from app.dependencies.auth import get_current_user
+
 import importlib.util
 
 from pathlib import Path
 
 import pytest
 
+@pytest.fixture(autouse=True)
+def authenticate_product_tests(request):
+    """
+    Automatically authenticate product API tests as an admin.
 
-def test_get_all_products(client: TestClient) -> None:
+    This allows existing product tests to focus on product
+    functionality while using real JWT authentication.
+    """
+    if "client" not in request.fixturenames:
+        return
+
+    client = request.getfixturevalue("client")
+    admin_headers = request.getfixturevalue("admin_headers")
+
+    client.headers.update(admin_headers)
+
+@pytest.fixture
+def mock_db_auth(admin_user):
+    previous_override = app.dependency_overrides.get(get_current_user)
+
+    app.dependency_overrides[get_current_user] = lambda: admin_user
+
+    yield
+
+    if previous_override is None:
+        app.dependency_overrides.pop(get_current_user, None)
+    else:
+        app.dependency_overrides[get_current_user] = previous_override
+
+def test_get_all_products(
+    client: TestClient,
+    user_headers:dict,
+) -> None:
+    client.headers.update(user_headers)
+
     """
     Verify that GET /products/ returns HTTP 200.
     """
@@ -27,7 +62,6 @@ def test_get_all_products(client: TestClient) -> None:
     response = client.get("/products/")
 
     assert response.status_code == 200
-
     # Response must be a JSON list.
     assert isinstance(response.json(), list)
 
@@ -35,7 +69,12 @@ def test_get_all_products(client: TestClient) -> None:
 # Testing Filtering Logic
 # ----------------------------------------------------------------
 
-def test_get_products_by_keyword(client: TestClient) -> None:
+def test_get_products_by_keyword(
+    client: TestClient,
+    user_headers:dict,
+    ) -> None:
+
+    client.headers.update(user_headers)
     """
     Verify keyword filtering in GET /products/.
     """
@@ -59,7 +98,11 @@ def test_get_products_by_keyword(client: TestClient) -> None:
 # ---------------------------------------------------------
 # Testing Price Filters
 # ---------------------------------------------------------
-def test_get_products_by_min_price(client: TestClient) -> None:
+def test_get_products_by_min_price(
+    client: TestClient,
+    user_headers:dict,
+ ) -> None:
+    client.headers.update(user_headers)
     """
     Verify that returned products meet the minimum price.
     """
@@ -192,7 +235,11 @@ def test_invalid_limit_validation(client: TestClient) -> None:
 # -----------------------------------------------------------
 # First POST Test
 # ----------------------------------------------------------
-def test_create_product(client: TestClient) -> None:
+def test_create_product(
+    client: TestClient,
+    admin_headers:dict,
+) -> None:
+    client.headers.update(admin_headers)
     """
     Verify that a new product can be created.
     """
@@ -224,7 +271,12 @@ def test_create_product(client: TestClient) -> None:
 # -----------------------------------------------------------
 # Test Duplicate Product ID
 # ----------------------------------------------------------
-def test_create_duplicate_product(client: TestClient) -> None:
+def test_create_duplicate_product(
+    client: TestClient,
+    admin_headers:dict,
+) -> None:
+
+    client.headers.update(admin_headers)
     """
     Verify that duplicate product IDs are rejected.
     """
@@ -277,7 +329,11 @@ def test_create_product_with_invalid_price(
 # -----------------------------------------------------------
 # Test successful PUT request
 #-----------------------------------------------------------
-def test_update_product(client: TestClient) -> None:
+def test_update_product(
+    client: TestClient,
+    admin_headers:dict
+) -> None:
+    client.headers.update(admin_headers)
     """
     Verify that an existing product can be fully updated.
     """
@@ -563,63 +619,9 @@ def test_resource_test_endpoint(client: TestClient) -> None:
         "status": "active"
     }
 
-#POST IntegrityError
 def test_create_product_integrity_error(
     client: TestClient,
-) -> None:
-    """
-    Test POST endpoint when database commit raises IntegrityError.
-    """
-
-    # Step 1: Create a mock database session.
-    mock_db = MagicMock()
-
-    # Step 2: Simulate product ID does not already exist.
-    mock_db.get.return_value = None
-
-    # Step 3: Simulate database commit failure.
-    mock_db.commit.side_effect = IntegrityError(
-        "INSERT INTO products",
-        {},
-        Exception("Simulated database constraint violation"),
-    )
-
-    # Step 4: Override the database dependency.
-    def override_get_db():
-        yield mock_db
-
-    app.dependency_overrides[get_db] = override_get_db
-
-    try:
-        # Step 5: Send POST request.
-        payload = {
-            "product_id": 900011,
-            "name": "Test Laptop",
-            "price": 50000,
-            "quantity": 5,
-        }
-
-        response = client.post("/products/", json=payload)
-
-        # Step 6: Verify HTTP 409 response.
-        assert response.status_code == 409
-
-        assert response.json()["detail"] == (
-            "Product could not be created because of a "
-            "database constraint violation"
-        )
-
-        # Step 7: Verify rollback was called.
-        mock_db.rollback.assert_called_once()
-
-    finally:
-        # Restore the original database dependency.
-        app.dependency_overrides.pop(get_db, None)
-
-#Add POST exception test
-
-def test_create_product_integrity_error(
-    client: TestClient,
+    mock_db_auth,
 ) -> None:
     """
     Test POST endpoint when database commit raises IntegrityError.
@@ -679,6 +681,7 @@ def test_create_product_integrity_error(
 
 def test_update_product_integrity_error(
     client: TestClient,
+    mock_db_auth,
 ) -> None:
     """
     Test PUT endpoint when database commit raises IntegrityError.
@@ -750,6 +753,7 @@ def test_update_product_integrity_error(
 
 def test_delete_product_integrity_error(
     client: TestClient,
+    mock_db_auth,
 ) -> None:
     """
     Test DELETE endpoint when database commit raises IntegrityError.
@@ -806,6 +810,7 @@ def test_delete_product_integrity_error(
 #PATCH IntegrityError testing
 def test_patch_product_integrity_error(
     client: TestClient,
+    mock_db_auth,
 ) -> None:
     """
     Test PATCH endpoint when database commit raises IntegrityError.

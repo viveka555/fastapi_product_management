@@ -20,6 +20,8 @@ from fastapi import FastAPI
 # This router contains all product-related API endpoints.
 from app.routers.product import router as product_router
 
+from app.routers.auth import router as auth_router
+
 
 # --------------------------------------------------
 # 2. Initialize FastAPI Application
@@ -58,6 +60,7 @@ app = FastAPI(
 #     DELETE /products/{product_id}
 
 app.include_router(product_router)
+app.include_router(auth_router)
 
 
 # --------------------------------------------------
