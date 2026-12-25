@@ -7,9 +7,8 @@ and provides reusable database sessions and TestClient instances.
 
 import os
 from collections.abc import Generator
-
-import pytest
 from dotenv import load_dotenv
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import URL, create_engine
 from sqlalchemy.engine import Engine
@@ -20,12 +19,11 @@ from app.dependencies.database import get_db
 from app.main import app
 from app.models.product import Product
 
-
 # --------------------------------------------------
 # 1. Load environment variables
 # --------------------------------------------------
 
-load_dotenv()
+load_dotenv() 
 
 
 # --------------------------------------------------
@@ -180,4 +178,3 @@ def client(
     finally:
         # Remove dependency override after testing.
         app.dependency_overrides.clear()
-        

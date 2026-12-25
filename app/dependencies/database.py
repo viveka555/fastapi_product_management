@@ -29,3 +29,4 @@ def get_db() -> Generator[Session, None, None]:
     finally:
         # Close the session after request processing.
         db.close()
+        

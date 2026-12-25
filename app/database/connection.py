@@ -37,6 +37,15 @@ DB_PORT = os.getenv("DB_PORT", "5432")
 # Identify the current application environment.
 APP_ENV = os.getenv("APP_ENV", "development").lower()
 
+# Define supported application environments.
+VALID_ENVIRONMENTS = {"development", "test", "testing"}
+# Validate the application environment.
+if APP_ENV not in VALID_ENVIRONMENTS:
+    raise RuntimeError(
+        f"Unsupported APP_ENV: {APP_ENV}. "
+        f"Expected one of: {', '.join(sorted(VALID_ENVIRONMENTS))}"
+    )
+
 # Read development and testing database names.
 DEVELOPMENT_DB_NAME = os.getenv("DB_NAME")
 TEST_DB_NAME = os.getenv("DB_TEST_NAME")
@@ -54,6 +63,8 @@ if APP_ENV in {"test", "testing"}:
     DB_NAME = TEST_DB_NAME
 else:
     DB_NAME = DEVELOPMENT_DB_NAME
+
+
 
 
 # --------------------------------------------------
