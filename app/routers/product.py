@@ -370,7 +370,7 @@ def partial_update_product(
     # Step 4: Reject explicitly supplied null values.
     if any(value is None for value in update_data.values()):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Product fields cannot be null",
         )
 
