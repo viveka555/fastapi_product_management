@@ -2,11 +2,11 @@
 import fakeredis
 import pytest
 
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from redis.exceptions import ConnectionError as RedisConnectionError
 
 from app.main import app
+from app.dependencies.database import get_db
 from app.dependencies.rate_limit import get_redis
 
 
@@ -16,14 +16,18 @@ def fake_redis_client():
 
 
 @pytest.fixture
-def rate_limited_client(fake_redis_client):
+def rate_limited_client(fake_redis_client, db_session):
+
+    app.dependency_overrides[get_db] = lambda: db_session
     app.dependency_overrides[get_redis] = lambda: fake_redis_client
 
-    with TestClient(app) as test_client:
-        yield test_client
+    try:
+        with TestClient(app) as test_client:
+            yield test_client
 
-    app.dependency_overrides.pop(get_redis, None)
-
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        app.dependency_overrides.pop(get_redis, None)
 
 def test_login_allows_first_five_attempts(rate_limited_client):
     for _ in range(5):
@@ -57,9 +61,11 @@ def test_login_blocks_sixth_attempt(rate_limited_client):
     )
 
     assert response.status_code == 429
+
     assert response.json()["detail"] == (
         "Too many login attempts. Please try again later."
     )
+
     assert "Retry-After" in response.headers
 
 
@@ -76,7 +82,7 @@ def test_login_rate_limit_resets_after_counter_expiry(
             },
         )
 
-    # Simulate the expiry of the 60-second window.
+    # Simulate expiry of the rate-limit window.
     fake_redis_client.delete("rate_limit:login:testclient")
 
     response = rate_limited_client.post(
@@ -87,16 +93,16 @@ def test_login_rate_limit_resets_after_counter_expiry(
         },
     )
 
-    # The limiter allows the request; login then fails
-    # because the credentials are invalid.
     assert response.status_code == 401
 
 
-def test_login_returns_503_when_redis_is_unavailable():
+def test_login_returns_503_when_redis_is_unavailable(db_session):
+
     class BrokenRedis:
         def incr(self, key):
             raise RedisConnectionError("Redis unavailable")
 
+    app.dependency_overrides[get_db] = lambda: db_session
     app.dependency_overrides[get_redis] = lambda: BrokenRedis()
 
     try:
@@ -112,4 +118,5 @@ def test_login_returns_503_when_redis_is_unavailable():
         assert response.status_code == 503
 
     finally:
+        app.dependency_overrides.pop(get_db, None)
         app.dependency_overrides.pop(get_redis, None)
