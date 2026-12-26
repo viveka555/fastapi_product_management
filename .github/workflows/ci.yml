@@ -87,24 +87,42 @@ jobs:
 
       - name: Verify PostgreSQL connection
         run: |
-          pg_isready -h 127.0.0.1 -p 5432 -U product_ci_user
+          python -c "import os, psycopg; conn = psycopg.connect(host=os.environ['DB_HOST'], port=os.environ['DB_PORT'], dbname=os.environ['DB_NAME'], user=os.environ['DB_USER'], password=os.environ['DB_PASSWORD']); print('PostgreSQL connection successful'); conn.close()"
 
       - name: Create isolated test database
         run: |
-          PGPASSWORD="$DB_PASSWORD" psql \
-            -h 127.0.0.1 \
-            -p 5432 \
-            -U "$DB_USER" \
-            -d postgres \
-            -v ON_ERROR_STOP=1 \
-            -c "CREATE DATABASE product_management_test_db;"
+          python - <<'PY'
+          import os
+          import psycopg
+          from psycopg import sql
+
+          conn = psycopg.connect(
+              host=os.environ["DB_HOST"],
+              port=os.environ["DB_PORT"],
+              dbname="postgres",
+              user=os.environ["DB_USER"],
+              password=os.environ["DB_PASSWORD"],
+              autocommit=True,
+          )
+
+          try:
+              conn.execute(
+                  sql.SQL("CREATE DATABASE {}").format(
+                      sql.Identifier(os.environ["DB_TEST_NAME"])
+                  )
+              )
+              print("Isolated test database created successfully")
+          finally:
+              conn.close()
+          PY
 
       - name: Verify Redis connection
         run: |
-            python -c "import os, redis; client = redis.Redis.from_url(os.environ['REDIS_URL']); assert client.ping(), 'Redis connection failed'; print('Redis connection successful')"
-            - name: Run automated tests
-                run: |
-                python -m pytest tests/ -v
+          python -c "import os, redis; client = redis.Redis.from_url(os.environ['REDIS_URL']); assert client.ping(), 'Redis connection failed'; print('Redis connection successful')"
+
+      - name: Run automated tests
+        run: |
+          python -m pytest tests/ -v
 
       - name: Build Docker image
         run: |
