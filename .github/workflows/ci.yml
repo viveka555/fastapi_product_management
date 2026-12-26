@@ -1,9 +1,19 @@
 
+# ============================================================
+# Workflow Name
+# ============================================================
+
 name: FastAPI Product Management CI
+
+
+# ============================================================
+# Workflow Triggers
+# ============================================================
 
 on:
   push:
     branches:
+      - main
       - "feature/**"
 
   pull_request:
@@ -12,124 +22,169 @@ on:
 
   workflow_dispatch:
 
+
+# ============================================================
+# Workflow Permissions
+# ============================================================
+
 permissions:
   contents: read
+
+
+# ============================================================
+# Concurrency
+# ============================================================
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+
+# ============================================================
+# Jobs
+# ============================================================
+
 jobs:
+
   test-and-build:
+
     name: Test and Build
+
     runs-on: ubuntu-latest
 
+
+    # --------------------------------------------------------
+    # Service Containers
+    # --------------------------------------------------------
+
     services:
+
+      # PostgreSQL database for automated tests.
       postgres:
-        image: postgres:17-alpine
+        image: postgres:18
+
         env:
-          POSTGRES_DB: product_management_db
-          POSTGRES_USER: product_ci_user
-          POSTGRES_PASSWORD: ci_only_password
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: product_management_test_db
+
         ports:
           - 5432:5432
+
         options: >-
-          --health-cmd "pg_isready -U product_ci_user -d product_management_db"
+          --health-cmd "pg_isready -U postgres -d product_management_test_db"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
 
+
+      # Redis service for authentication-related functionality.
       redis:
         image: redis:7-alpine
+
         ports:
           - 6379:6379
+
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
 
+
+    # --------------------------------------------------------
+    # Environment Variables
+    # --------------------------------------------------------
+
     env:
-      DB_HOST: 127.0.0.1
-      DB_PORT: 5432
+
+      # Select the test database in connection.py.
+      APP_ENV: test
+
+      DB_HOST: localhost
+      DB_PORT: "5432"
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+
+      # Development and test database names.
       DB_NAME: product_management_db
       DB_TEST_NAME: product_management_test_db
-      DB_USER: product_ci_user
-      DB_PASSWORD: ci_only_password
 
+      # JWT configuration for automated tests.
       JWT_SECRET_KEY: ci_only_secret_key_do_not_use_in_production_123456789
       JWT_ALGORITHM: HS256
       ACCESS_TOKEN_EXPIRE_MINUTES: 15
       REFRESH_TOKEN_EXPIRE_DAYS: 7
 
-      REDIS_URL: redis://127.0.0.1:6379/0
+      # Redis connection.
+      REDIS_URL: redis://localhost:6379/0
+
+
+    # --------------------------------------------------------
+    # Workflow Steps
+    # --------------------------------------------------------
 
     steps:
+
+      # Step 1: Checkout repository.
       - name: Checkout repository
         uses: actions/checkout@v6
 
+
+      # Step 2: Configure Python.
       - name: Set up Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
-          python-version: "3.13"
+          python-version: "3.14"
           cache: pip
           cache-dependency-path: requirements.txt
 
-      - name: Verify Python and pip
-        run: |
-          python --version
-          python -m pip --version
 
+      # Step 3: Install dependencies.
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
 
+
+      # Step 4: Verify PostgreSQL connection.
       - name: Verify PostgreSQL connection
         run: |
-          python -c "import os, psycopg; conn = psycopg.connect(host=os.environ['DB_HOST'], port=os.environ['DB_PORT'], dbname=os.environ['DB_NAME'], user=os.environ['DB_USER'], password=os.environ['DB_PASSWORD']); print('PostgreSQL connection successful'); conn.close()"
+          python -c "import os, psycopg; conn = psycopg.connect(host=os.environ['DB_HOST'], port=os.environ['DB_PORT'], dbname=os.environ['DB_TEST_NAME'], user=os.environ['DB_USER'], password=os.environ['DB_PASSWORD']); print('PostgreSQL connection successful'); conn.close()"
 
-      - name: Create isolated test database
-        run: |
-          python - <<'PY'
-          import os
-          import psycopg
-          from psycopg import sql
 
-          conn = psycopg.connect(
-              host=os.environ["DB_HOST"],
-              port=os.environ["DB_PORT"],
-              dbname="postgres",
-              user=os.environ["DB_USER"],
-              password=os.environ["DB_PASSWORD"],
-              autocommit=True,
-          )
-
-          try:
-              conn.execute(
-                  sql.SQL("CREATE DATABASE {}").format(
-                      sql.Identifier(os.environ["DB_TEST_NAME"])
-                  )
-              )
-              print("Isolated test database created successfully")
-          finally:
-              conn.close()
-          PY
-
+      # Step 5: Verify Redis connection.
       - name: Verify Redis connection
         run: |
           python -c "import os, redis; client = redis.Redis.from_url(os.environ['REDIS_URL']); assert client.ping(), 'Redis connection failed'; print('Redis connection successful')"
 
-      - name: Run automated tests
-        run: |
-          python -m pytest tests/ -v
 
+      # Step 6: Compile application and test files.
+      - name: Build check
+        run: |
+          python -m compileall -q app tests
+
+
+      # Step 7: Run automated tests.
+      - name: Run tests
+        run: |
+          python -m pytest tests/ -v \
+            --cov=app \
+            --cov-report=term-missing \
+            --cov-report=xml
+
+
+      # Step 8: Build Docker image.
       - name: Build Docker image
         run: |
           docker build -t product-management-api:ci .
 
+
+      # Step 9: CI summary.
       - name: CI summary
         if: success()
         run: |
           echo "All tests passed."
+          echo "PostgreSQL connection successful."
+          echo "Redis connection successful."
           echo "Docker image built successfully."

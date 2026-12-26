@@ -11,7 +11,7 @@ from sqlalchemy import CheckConstraint, Integer, Numeric, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database.base import Base
-
+from sqlalchemy import Identity
 
 class Product(Base):
     """
@@ -36,6 +36,7 @@ class Product(Base):
     # Primary key.
     product_id: Mapped[int] = mapped_column(
         Integer,
+        Identity(always=False),
         primary_key=True,
     )
 
@@ -56,4 +57,3 @@ class Product(Base):
         Integer,
         nullable=False,
     )
-    
