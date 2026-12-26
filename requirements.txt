@@ -1,19 +1,33 @@
-# Product Management API - direct project dependencies
-# Install with: python -m pip install -r requirements.txt
 
-# API framework and ASGI server
+# ============================================================
+# Product Management API
+# Python 3.13
+# ============================================================
+
+# -------------------- Core API --------------------
 fastapi==0.168.1
 uvicorn[standard]==0.58.0
 
-# Validation and database
+# -------------------- Validation --------------------
 pydantic==2.14.4
+email-validator==2.4.0
+
+# -------------------- Database --------------------
 SQLAlchemy==2.1.10
 psycopg[binary]==3.3.10
 
-# Environment configuration
+# -------------------- Configuration --------------------
 python-dotenv==1.2.4
 
-# Testing
+# -------------------- Authentication --------------------
+PyJWT==2.15.1
+pwdlib[argon2]==0.4.2
+
+# -------------------- Redis --------------------
+redis==5.2.1
+
+# -------------------- Testing --------------------
 pytest==9.2.0
 pytest-cov==7.1.0
 httpx==0.29.0
+fakeredis==2.26.2

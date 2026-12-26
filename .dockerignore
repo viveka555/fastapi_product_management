@@ -1,0 +1,15 @@
+.auth/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+.git/
+.gitignore
+.env
+.env.*
+!.env.example
+.vscode/
+.idea/

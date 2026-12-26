@@ -38,6 +38,8 @@ from app.schemas.product import (
 )
 
 
+from app.dependencies.auth import get_current_user, require_role
+
 # --------------------------------------------------
 # 2. Create API Router
 # --------------------------------------------------
@@ -45,8 +47,8 @@ from app.schemas.product import (
 router = APIRouter(
     prefix="/products",
     tags=["Products"],
+    dependencies=[Depends(get_current_user)],
 )
-
 
 # ==================================================
 # 3. CREATE PRODUCT
@@ -54,6 +56,7 @@ router = APIRouter(
 
 @router.post(
     "/",
+    dependencies=[Depends(require_role("admin"))],
     response_model=ProductOut,
     status_code=status.HTTP_201_CREATED,
 )
@@ -75,8 +78,10 @@ def create_product(
 
     # Step 1: Convert Pydantic data into an ORM object.
     # PostgreSQL generates product_id automatically.
+    create_data = product.model_dump()
+    create_data.pop("product_id", None)
     new_product = Product(
-        **product.model_dump()
+        **create_data
     )
 
     try:
@@ -229,6 +234,7 @@ def get_product(
 
 @router.put(
     "/{product_id}",
+    dependencies=[Depends(require_role("admin"))],
     response_model=ProductOut,
 )
 def update_product(
@@ -242,6 +248,16 @@ def update_product(
     All product fields must be supplied.
     """
 
+    # Reject a body product ID that does not match the URL.
+    if (
+        product.product_id is not None
+        and product.product_id != product_id
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Product ID in the request body must match the URL",
+        )
+
     # Step 1: Retrieve the existing product.
     existing_product = db.get(Product, product_id)
 
@@ -253,7 +269,9 @@ def update_product(
         )
 
     # Step 3: Extract all validated request fields.
-    update_data = product.model_dump()
+    update_data = product.model_dump(
+        exclude={"product_id"}
+    )
 
     # Step 4: Update the ORM object.
     for field, value in update_data.items():
@@ -289,6 +307,7 @@ def update_product(
 
 @router.delete(
     "/{product_id}",
+    dependencies=[Depends(require_role("admin"))],
     status_code=status.HTTP_204_NO_CONTENT,
 )
 def delete_product(
@@ -339,6 +358,7 @@ def delete_product(
 
 @router.patch(
     "/{product_id}",
+    dependencies=[Depends(require_role("admin"))],
     response_model=ProductOut,
 )
 def partial_update_product(
@@ -398,5 +418,6 @@ def partial_update_product(
             ),
         ) from exc
 
-    # Step 8: Return updated product.
+    # Step 8: Return the updated product.
     return existing_product
+

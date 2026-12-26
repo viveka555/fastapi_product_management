@@ -3,36 +3,41 @@
 # Workflow Name
 # ============================================================
 
-# Name displayed in the GitHub Actions interface.
-name: FastAPI CI Pipeline
+name: FastAPI Product Management CI
 
 
 # ============================================================
 # Workflow Triggers
 # ============================================================
 
-# Automatically execute CI when code is pushed or a PR is created.
 on:
-
-  # Run CI whenever code is pushed to main or a feature branch.
   push:
     branches:
       - main
       - "feature/**"
 
-  # Run CI whenever a Pull Request targets main.
   pull_request:
     branches:
       - main
+
+  workflow_dispatch:
 
 
 # ============================================================
 # Workflow Permissions
 # ============================================================
 
-# Grant minimum permissions required by this workflow.
 permissions:
   contents: read
+
+
+# ============================================================
+# Concurrency
+# ============================================================
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 
 # ============================================================
@@ -41,45 +46,47 @@ permissions:
 
 jobs:
 
-  # ----------------------------------------------------------
-  # Job: Build and Test
-  # ----------------------------------------------------------
+  test-and-build:
 
-  build-and-test:
+    name: Test and Build
 
-    # Job name displayed in GitHub Actions and PR status checks.
-    name: Build and Test
-
-    # GitHub-hosted Ubuntu runner.
     runs-on: ubuntu-latest
 
 
     # --------------------------------------------------------
-    # PostgreSQL Service Container
+    # Service Containers
     # --------------------------------------------------------
 
-    # Starts a temporary PostgreSQL database for automated tests.
-    # The database is destroyed after the workflow job completes.
     services:
 
+      # PostgreSQL database for automated tests.
       postgres:
-
-        # PostgreSQL version used in the CI environment.
         image: postgres:18
 
-        # Configure the temporary PostgreSQL database.
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: product_management_test_db
 
-        # Expose PostgreSQL on the runner's localhost.
         ports:
           - 5432:5432
 
-        # Wait until PostgreSQL is ready before running tests.
         options: >-
-          --health-cmd "pg_isready -U postgres"
+          --health-cmd "pg_isready -U postgres -d product_management_test_db"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+
+      # Redis service for authentication-related functionality.
+      redis:
+        image: redis:7-alpine
+
+        ports:
+          - 6379:6379
+
+        options: >-
+          --health-cmd "redis-cli ping"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
@@ -89,28 +96,28 @@ jobs:
     # Environment Variables
     # --------------------------------------------------------
 
-    # These variables are available to all job steps.
     env:
 
-      # Explicitly select the testing environment.
-      # connection.py uses this to select DB_TEST_NAME.
+      # Select the test database in connection.py.
       APP_ENV: test
 
-      # PostgreSQL connection settings.
       DB_HOST: localhost
       DB_PORT: "5432"
       DB_USER: postgres
-
-      # Password configured for the temporary PostgreSQL service.
-      # This is not your local database password.
       DB_PASSWORD: postgres
 
-      # Development database name.
-      # It should not be selected while APP_ENV=test.
+      # Development and test database names.
       DB_NAME: product_management_db
-
-      # Dedicated database used for automated tests.
       DB_TEST_NAME: product_management_test_db
+
+      # JWT configuration for automated tests.
+      JWT_SECRET_KEY: ci_only_secret_key_do_not_use_in_production_123456789
+      JWT_ALGORITHM: HS256
+      ACCESS_TOKEN_EXPIRE_MINUTES: 15
+      REFRESH_TOKEN_EXPIRE_DAYS: 7
+
+      # Redis connection.
+      REDIS_URL: redis://localhost:6379/0
 
 
     # --------------------------------------------------------
@@ -119,48 +126,65 @@ jobs:
 
     steps:
 
-      # Step 1: Checkout Repository
-      # Downloads the source code from the GitHub repository.
+      # Step 1: Checkout repository.
       - name: Checkout repository
         uses: actions/checkout@v6
 
 
-      # Step 2: Set Up Python
-      # Installs Python 3.14 on the GitHub runner.
+      # Step 2: Configure Python.
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
           python-version: "3.14"
-
-          # Cache pip dependencies to reduce installation time.
           cache: pip
-
-          # Rebuild the cache when requirements.txt changes.
           cache-dependency-path: requirements.txt
 
 
-      # Step 3: Install Project Dependencies
-      # Installs all packages required by the application and tests.
+      # Step 3: Install dependencies.
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
 
 
-      # Step 4: Build Check
-      # Compiles application and test Python files.
-      # Detects Python syntax and compilation errors.
+      # Step 4: Verify PostgreSQL connection.
+      - name: Verify PostgreSQL connection
+        run: |
+          python -c "import os, psycopg; conn = psycopg.connect(host=os.environ['DB_HOST'], port=os.environ['DB_PORT'], dbname=os.environ['DB_TEST_NAME'], user=os.environ['DB_USER'], password=os.environ['DB_PASSWORD']); print('PostgreSQL connection successful'); conn.close()"
+
+
+      # Step 5: Verify Redis connection.
+      - name: Verify Redis connection
+        run: |
+          python -c "import os, redis; client = redis.Redis.from_url(os.environ['REDIS_URL']); assert client.ping(), 'Redis connection failed'; print('Redis connection successful')"
+
+
+      # Step 6: Compile application and test files.
       - name: Build check
         run: |
           python -m compileall -q app tests
 
 
-      # Step 5: Run Automated Tests
-      # Executes pytest using the testing environment.
-      # Coverage measures how much application code is exercised.
+      # Step 7: Run automated tests.
       - name: Run tests
         run: |
           python -m pytest tests/ -v \
             --cov=app \
             --cov-report=term-missing \
             --cov-report=xml
+
+
+      # Step 8: Build Docker image.
+      - name: Build Docker image
+        run: |
+          docker build -t product-management-api:ci .
+
+
+      # Step 9: CI summary.
+      - name: CI summary
+        if: success()
+        run: |
+          echo "All tests passed."
+          echo "PostgreSQL connection successful."
+          echo "Redis connection successful."
+          echo "Docker image built successfully."

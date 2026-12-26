@@ -22,6 +22,11 @@ from pydantic import BaseModel, ConfigDict, Field
 class CreateProduct(BaseModel):
     """Validate incoming product creation requests."""
 
+    product_id: int | None = Field(
+        default=None,
+        description="Optional client product ID; ignored by the API",
+    )
+
     name: str = Field(
         min_length=1,
         max_length=150,
@@ -52,7 +57,7 @@ class ProductOut(BaseModel):
 
     product_id: int
     name: str
-    price: Decimal
+    price: float
     quantity: int
 
 
