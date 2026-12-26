@@ -1,27 +1,30 @@
+
 """
 Product ORM Model
 
-Defines the structure of the products table
+Defines the Product table and its columns
 in the PostgreSQL database.
 """
 
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, Integer, Numeric, String
+from sqlalchemy import (
+    CheckConstraint,
+    Integer,
+    Numeric,
+    Sequence,
+    String,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database.base import Base
-from sqlalchemy import Identity
+
 
 class Product(Base):
-    """
-    SQLAlchemy ORM model representing a product.
-    """
+    """SQLAlchemy ORM model representing a product."""
 
-    # Name of the PostgreSQL table.
     __tablename__ = "products"
 
-    # Database constraints.
     __table_args__ = (
         CheckConstraint(
             "price > 0",
@@ -33,10 +36,10 @@ class Product(Base):
         ),
     )
 
-    # Primary key.
+    # Primary key using an explicit PostgreSQL sequence.
     product_id: Mapped[int] = mapped_column(
         Integer,
-        Identity(always=False),
+        Sequence("products_product_id_seq"),
         primary_key=True,
     )
 
