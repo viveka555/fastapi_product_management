@@ -78,8 +78,10 @@ def create_product(
 
     # Step 1: Convert Pydantic data into an ORM object.
     # PostgreSQL generates product_id automatically.
+    create_data = product.model_dump()
+    create_data.pop("product_id", None)
     new_product = Product(
-        **product.model_dump()
+        **create_data
     )
 
     try:
@@ -246,6 +248,16 @@ def update_product(
     All product fields must be supplied.
     """
 
+    # Reject a body product ID that does not match the URL.
+    if (
+        product.product_id is not None
+        and product.product_id != product_id
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Product ID in the request body must match the URL",
+        )
+
     # Step 1: Retrieve the existing product.
     existing_product = db.get(Product, product_id)
 
@@ -257,7 +269,9 @@ def update_product(
         )
 
     # Step 3: Extract all validated request fields.
-    update_data = product.model_dump()
+    update_data = product.model_dump(
+        exclude={"product_id"}
+    )
 
     # Step 4: Update the ORM object.
     for field, value in update_data.items():

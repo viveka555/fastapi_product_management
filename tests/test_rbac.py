@@ -119,7 +119,8 @@ def test_admin_can_create_product(client, admin_headers):
     )
 
     assert response.status_code == 201
-    assert response.json()["product_id"] == 9101
+    assert isinstance(response.json()["product_id"], int)
+    assert response.json()["product_id"] != 9101
 
 
 def test_admin_can_update_product(
