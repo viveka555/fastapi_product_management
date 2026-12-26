@@ -101,11 +101,10 @@ jobs:
 
       - name: Verify Redis connection
         run: |
-          redis-cli -h 127.0.0.1 -p 6379 ping
-
-      - name: Run automated tests
-        run: |
-          python -m pytest tests/ -v
+            python -c "import os, redis; client = redis.Redis.from_url(os.environ['REDIS_URL']); assert client.ping(), 'Redis connection failed'; print('Redis connection successful')"
+            - name: Run automated tests
+                run: |
+                python -m pytest tests/ -v
 
       - name: Build Docker image
         run: |
