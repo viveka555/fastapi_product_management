@@ -3,18 +3,20 @@
 Tests for Product Management API.
 
 This module tests:
-    1. Product CRUD operations.
-    2. Product filtering and pagination.
-    3. Request validation.
-    4. Database integrity errors and rollback.
-    5. FastAPI dependency overrides.
-    6. Application and database configuration.
+    1. Root endpoint.
+    2. Product CRUD operations.
+    3. Product filtering and pagination.
+    4. Request validation.
+    5. OAuth authentication integration.
+    6. Database integrity errors and rollback.
+    7. Application and database configuration.
 
 All database-backed tests use the isolated PostgreSQL test database
 configured in tests/conftest.py.
 """
 
 import importlib.util
+from collections.abc import Generator
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -25,13 +27,58 @@ from fastapi.testclient import TestClient
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.dependencies.auth import get_current_user
 from app.dependencies.database import get_db
 from app.main import app
 from app.models.product import Product
+from app.models.user import User
 
 
 # ============================================================
-# 1. TEST DATA FIXTURE
+# 1. AUTHENTICATION FIXTURES
+# ============================================================
+
+@pytest.fixture(autouse=True)
+def authenticate_product_tests(request: pytest.FixtureRequest) -> None:
+    """
+    Authenticate product API tests as an admin by default.
+
+    Existing product tests can focus on product functionality.
+    Dedicated authorization tests can replace the client headers
+    with normal-user or unauthenticated credentials.
+    """
+    if "client" not in request.fixturenames:
+        return
+
+    client = request.getfixturevalue("client")
+    admin_headers = request.getfixturevalue("admin_headers")
+
+    client.headers.update(admin_headers)
+
+
+@pytest.fixture
+def mock_db_auth(admin_user: User) -> Generator[None, None, None]:
+    """
+    Override the current-user dependency with an admin user.
+
+    This fixture is useful when testing database failures with
+    mocked database sessions.
+    """
+    previous_override = app.dependency_overrides.get(get_current_user)
+
+    app.dependency_overrides[get_current_user] = lambda: admin_user
+
+    try:
+        yield
+    finally:
+        if previous_override is None:
+            app.dependency_overrides.pop(get_current_user, None)
+        else:
+            app.dependency_overrides[get_current_user] = previous_override
+
+
+# ============================================================
+# 2. TEST DATA FIXTURE
 # ============================================================
 
 @pytest.fixture()
@@ -42,7 +89,6 @@ def sample_products(db_session: Session) -> list[Product]:
     The db_session fixture rolls back these changes after
     each test, so test data does not persist.
     """
-
     products = [
         Product(
             name="Laptop Pro",
@@ -78,12 +124,11 @@ def sample_products(db_session: Session) -> list[Product]:
 
 
 # ============================================================
-# 2. ROOT ENDPOINT
+# 3. ROOT ENDPOINT
 # ============================================================
 
 def test_root_endpoint(client: TestClient) -> None:
     """Verify that the root endpoint returns the welcome message."""
-
     response = client.get("/")
 
     assert response.status_code == 200
@@ -96,7 +141,7 @@ def test_root_endpoint(client: TestClient) -> None:
 
 
 # ============================================================
-# 3. GET ALL PRODUCTS
+# 4. GET ALL PRODUCTS
 # ============================================================
 
 def test_get_all_products(
@@ -104,7 +149,6 @@ def test_get_all_products(
     sample_products: list[Product],
 ) -> None:
     """Verify that GET /products/ returns all inserted products."""
-
     response = client.get("/products/")
 
     assert response.status_code == 200
@@ -122,7 +166,6 @@ def test_get_product_by_id(
     sample_products: list[Product],
 ) -> None:
     """Verify that a product can be retrieved using its ID."""
-
     expected_product = sample_products[0]
 
     response = client.get(
@@ -141,14 +184,13 @@ def test_get_product_by_id(
 
 def test_get_nonexistent_product(client: TestClient) -> None:
     """Verify that retrieving an unknown product returns 404."""
-
     response = client.get("/products/999999")
 
     assert response.status_code == 404
 
 
 # ============================================================
-# 4. PRODUCT FILTERING
+# 5. PRODUCT FILTERING
 # ============================================================
 
 def test_get_products_by_keyword(
@@ -156,7 +198,6 @@ def test_get_products_by_keyword(
     sample_products: list[Product],
 ) -> None:
     """Verify keyword filtering."""
-
     response = client.get(
         "/products/",
         params={"keyword": "laptop"},
@@ -177,7 +218,6 @@ def test_get_products_by_min_price(
     sample_products: list[Product],
 ) -> None:
     """Verify minimum price filtering."""
-
     min_price = Decimal("10000.00")
 
     response = client.get(
@@ -200,7 +240,6 @@ def test_get_products_by_max_price(
     sample_products: list[Product],
 ) -> None:
     """Verify maximum price filtering."""
-
     max_price = Decimal("2500.00")
 
     response = client.get(
@@ -223,7 +262,6 @@ def test_get_products_with_combined_filters(
     sample_products: list[Product],
 ) -> None:
     """Verify keyword and price filters work together."""
-
     response = client.get(
         "/products/",
         params={
@@ -248,7 +286,7 @@ def test_get_products_with_combined_filters(
 
 
 # ============================================================
-# 5. PAGINATION
+# 6. PAGINATION
 # ============================================================
 
 def test_get_products_pagination(
@@ -256,7 +294,6 @@ def test_get_products_pagination(
     sample_products: list[Product],
 ) -> None:
     """Verify that pagination respects the requested limit."""
-
     response = client.get(
         "/products/",
         params={
@@ -277,7 +314,6 @@ def test_get_products_with_skip(
     sample_products: list[Product],
 ) -> None:
     """Verify that skip excludes the requested number of records."""
-
     response = client.get(
         "/products/",
         params={
@@ -298,7 +334,6 @@ def test_get_products_with_large_skip(
     sample_products: list[Product],
 ) -> None:
     """Verify that an offset beyond available records returns an empty list."""
-
     response = client.get(
         "/products/",
         params={
@@ -312,12 +347,11 @@ def test_get_products_with_large_skip(
 
 
 # ============================================================
-# 6. INVALID FILTER INPUTS
+# 7. INVALID FILTER INPUTS
 # ============================================================
 
 def test_invalid_price_range(client: TestClient) -> None:
     """Verify minimum price cannot exceed maximum price."""
-
     response = client.get(
         "/products/",
         params={
@@ -335,7 +369,6 @@ def test_invalid_price_range(client: TestClient) -> None:
 
 def test_negative_skip_validation(client: TestClient) -> None:
     """Verify negative skip values are rejected."""
-
     response = client.get(
         "/products/",
         params={"skip": -5},
@@ -346,7 +379,6 @@ def test_negative_skip_validation(client: TestClient) -> None:
 
 def test_invalid_limit_validation(client: TestClient) -> None:
     """Verify limit cannot exceed 100."""
-
     response = client.get(
         "/products/",
         params={"limit": 150},
@@ -357,7 +389,6 @@ def test_invalid_limit_validation(client: TestClient) -> None:
 
 def test_zero_min_price_validation(client: TestClient) -> None:
     """Verify that zero is rejected as a minimum price."""
-
     response = client.get(
         "/products/",
         params={"min_price": 0},
@@ -367,12 +398,11 @@ def test_zero_min_price_validation(client: TestClient) -> None:
 
 
 # ============================================================
-# 7. POST - CREATE PRODUCT
+# 8. POST - CREATE PRODUCT
 # ============================================================
 
 def test_create_product(client: TestClient) -> None:
     """Verify that a product can be created successfully."""
-
     payload = {
         "name": "Test Laptop",
         "price": "55000.00",
@@ -400,7 +430,6 @@ def test_create_product_with_invalid_price(
     client: TestClient,
 ) -> None:
     """Verify that a negative product price is rejected."""
-
     payload = {
         "name": "Invalid Laptop",
         "price": "-500.00",
@@ -419,7 +448,6 @@ def test_create_product_with_zero_price(
     client: TestClient,
 ) -> None:
     """Verify that zero product price is rejected."""
-
     payload = {
         "name": "Zero Price Product",
         "price": "0.00",
@@ -438,7 +466,6 @@ def test_create_product_with_negative_quantity(
     client: TestClient,
 ) -> None:
     """Verify that negative product quantity is rejected."""
-
     payload = {
         "name": "Invalid Quantity Product",
         "price": "1000.00",
@@ -457,7 +484,6 @@ def test_create_product_without_name(
     client: TestClient,
 ) -> None:
     """Verify that product name is required."""
-
     payload = {
         "price": "1000.00",
         "quantity": 5,
@@ -480,7 +506,6 @@ def test_create_product_with_product_id(
     This test assumes Pydantic's default extra-field behavior:
     unknown fields are ignored.
     """
-
     payload = {
         "product_id": 900001,
         "name": "Client ID Product",
@@ -501,12 +526,11 @@ def test_create_product_with_product_id(
 
 
 # ============================================================
-# 8. PUT - FULL PRODUCT UPDATE
+# 9. PUT - FULL PRODUCT UPDATE
 # ============================================================
 
 def test_update_product(client: TestClient) -> None:
     """Verify that an existing product can be fully updated."""
-
     create_payload = {
         "name": "Old Laptop",
         "price": "45000.00",
@@ -547,7 +571,6 @@ def test_update_nonexistent_product(
     client: TestClient,
 ) -> None:
     """Verify that updating a nonexistent product returns 404."""
-
     payload = {
         "name": "Unknown Product",
         "price": "10000.00",
@@ -566,7 +589,6 @@ def test_update_product_invalid_price(
     client: TestClient,
 ) -> None:
     """Verify PUT rejects invalid prices."""
-
     create_response = client.post(
         "/products/",
         json={
@@ -575,6 +597,8 @@ def test_update_product_invalid_price(
             "quantity": 5,
         },
     )
+
+    assert create_response.status_code == 201
 
     product_id = create_response.json()["product_id"]
 
@@ -591,12 +615,11 @@ def test_update_product_invalid_price(
 
 
 # ============================================================
-# 9. PATCH - PARTIAL PRODUCT UPDATE
+# 10. PATCH - PARTIAL PRODUCT UPDATE
 # ============================================================
 
 def test_patch_product(client: TestClient) -> None:
     """Verify that only the specified product field is updated."""
-
     create_response = client.post(
         "/products/",
         json={
@@ -629,7 +652,6 @@ def test_patch_nonexistent_product(
     client: TestClient,
 ) -> None:
     """Verify PATCH returns 404 for a nonexistent product."""
-
     response = client.patch(
         "/products/999999",
         json={"price": "50000.00"},
@@ -642,7 +664,6 @@ def test_patch_product_with_null_value(
     client: TestClient,
 ) -> None:
     """Verify PATCH rejects explicitly supplied null values."""
-
     create_response = client.post(
         "/products/",
         json={
@@ -651,6 +672,8 @@ def test_patch_product_with_null_value(
             "quantity": 5,
         },
     )
+
+    assert create_response.status_code == 201
 
     product_id = create_response.json()["product_id"]
 
@@ -670,7 +693,6 @@ def test_patch_product_with_negative_quantity(
     client: TestClient,
 ) -> None:
     """Verify PATCH rejects negative quantities."""
-
     create_response = client.post(
         "/products/",
         json={
@@ -679,6 +701,8 @@ def test_patch_product_with_negative_quantity(
             "quantity": 5,
         },
     )
+
+    assert create_response.status_code == 201
 
     product_id = create_response.json()["product_id"]
 
@@ -691,12 +715,11 @@ def test_patch_product_with_negative_quantity(
 
 
 # ============================================================
-# 10. DELETE - PRODUCT DELETION
+# 11. DELETE - PRODUCT DELETION
 # ============================================================
 
 def test_delete_product(client: TestClient) -> None:
     """Verify that a product can be deleted."""
-
     create_response = client.post(
         "/products/",
         json={
@@ -727,19 +750,17 @@ def test_delete_nonexistent_product(
     client: TestClient,
 ) -> None:
     """Verify deleting an unknown product returns 404."""
-
     response = client.delete("/products/999999")
 
     assert response.status_code == 404
 
 
 # ============================================================
-# 11. YIELD DEPENDENCY RESOURCE TEST
+# 12. YIELD DEPENDENCY RESOURCE TEST
 # ============================================================
 
 def test_resource_test_endpoint(client: TestClient) -> None:
     """Verify the resource endpoint receives the yielded resource."""
-
     response = client.get("/products/resource-test")
 
     assert response.status_code == 200
@@ -755,17 +776,16 @@ def test_resource_test_endpoint(client: TestClient) -> None:
 
 
 # ============================================================
-# 12. DATABASE ERROR SIMULATION
+# 13. DATABASE ERROR SIMULATION
 # ============================================================
 
 def create_integrity_error(statement: str) -> IntegrityError:
     """
     Create a simulated SQLAlchemy IntegrityError.
 
-    This helper is used to test database error handling
-    without intentionally violating real database constraints.
+    This helper tests database error handling without
+    intentionally violating real database constraints.
     """
-
     return IntegrityError(
         statement,
         {},
@@ -775,9 +795,9 @@ def create_integrity_error(statement: str) -> IntegrityError:
 
 def test_create_product_integrity_error(
     client: TestClient,
+    mock_db_auth: None,
 ) -> None:
     """Verify POST handles database integrity errors."""
-
     mock_db = MagicMock()
 
     mock_db.commit.side_effect = create_integrity_error(
@@ -786,7 +806,7 @@ def test_create_product_integrity_error(
 
     previous_override = app.dependency_overrides.get(get_db)
 
-    def override_get_db():
+    def override_get_db() -> Generator[MagicMock, None, None]:
         yield mock_db
 
     app.dependency_overrides[get_db] = override_get_db
@@ -819,9 +839,9 @@ def test_create_product_integrity_error(
 
 def test_update_product_integrity_error(
     client: TestClient,
+    mock_db_auth: None,
 ) -> None:
     """Verify PUT handles database integrity errors."""
-
     mock_db = MagicMock()
 
     existing_product = MagicMock()
@@ -839,7 +859,7 @@ def test_update_product_integrity_error(
 
     previous_override = app.dependency_overrides.get(get_db)
 
-    def override_get_db():
+    def override_get_db() -> Generator[MagicMock, None, None]:
         yield mock_db
 
     app.dependency_overrides[get_db] = override_get_db
@@ -872,9 +892,9 @@ def test_update_product_integrity_error(
 
 def test_patch_product_integrity_error(
     client: TestClient,
+    mock_db_auth: None,
 ) -> None:
     """Verify PATCH handles database integrity errors."""
-
     mock_db = MagicMock()
 
     existing_product = MagicMock()
@@ -892,7 +912,7 @@ def test_patch_product_integrity_error(
 
     previous_override = app.dependency_overrides.get(get_db)
 
-    def override_get_db():
+    def override_get_db() -> Generator[MagicMock, None, None]:
         yield mock_db
 
     app.dependency_overrides[get_db] = override_get_db
@@ -921,9 +941,9 @@ def test_patch_product_integrity_error(
 
 def test_delete_product_integrity_error(
     client: TestClient,
+    mock_db_auth: None,
 ) -> None:
     """Verify DELETE handles database integrity errors."""
-
     mock_db = MagicMock()
 
     existing_product = MagicMock()
@@ -937,7 +957,7 @@ def test_delete_product_integrity_error(
 
     previous_override = app.dependency_overrides.get(get_db)
 
-    def override_get_db():
+    def override_get_db() -> Generator[MagicMock, None, None]:
         yield mock_db
 
     app.dependency_overrides[get_db] = override_get_db
@@ -964,7 +984,7 @@ def test_delete_product_integrity_error(
 
 
 # ============================================================
-# 13. DATABASE CONFIGURATION VALIDATION
+# 14. DATABASE CONFIGURATION VALIDATION
 # ============================================================
 
 def test_database_configuration_missing(
@@ -976,7 +996,6 @@ def test_database_configuration_missing(
     The connection module is loaded independently so its
     configuration validation executes again.
     """
-
     # Prevent the .env file from restoring removed variables.
     monkeypatch.setattr(
         dotenv,
